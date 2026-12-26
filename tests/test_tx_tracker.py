@@ -70,7 +70,8 @@ def test_kb_and_kakao_ingest_search_context_and_export(tmp_path: Path):
     db_path = tmp_path / "transactions.db"
     raw_dir = tmp_path / "raw"
 
-    r_kb = ingest_bytes(_make_kb_xlsx(), "kb.xlsx", db_path=db_path, raw_dir=raw_dir)
+    kb_bytes = _make_kb_xlsx()
+    r_kb = ingest_bytes(kb_bytes, "kb.xlsx", db_path=db_path, raw_dir=raw_dir)
     assert r_kb.status == "imported"
     assert r_kb.institution == "KB국민은행"
     assert r_kb.inserted_count == 2
@@ -78,7 +79,7 @@ def test_kb_and_kakao_ingest_search_context_and_export(tmp_path: Path):
     assert r_kb.balance_ok is True
 
     # Duplicate re-import safely skipped
-    r_kb2 = ingest_bytes(_make_kb_xlsx(), "kb.xlsx", db_path=db_path, raw_dir=raw_dir)
+    r_kb2 = ingest_bytes(kb_bytes, "kb.xlsx", db_path=db_path, raw_dir=raw_dir)
     assert r_kb2.status == "already_imported"
 
     r_kk = ingest_bytes(_make_kakao_xlsx(), "kakao.xlsx", db_path=db_path, raw_dir=raw_dir)
