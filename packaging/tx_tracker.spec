@@ -1,6 +1,12 @@
 # -*- mode: python ; coding: utf-8 -*-
+import os
 import sys
 from PyInstaller.utils.hooks import collect_submodules
+
+ROOT_DIR = os.path.abspath(os.path.join(SPECPATH, ".."))
+SRC_DIR = os.path.join(ROOT_DIR, "src")
+if SRC_DIR not in sys.path:
+    sys.path.insert(0, SRC_DIR)
 
 hidden = (
     collect_submodules("tx_tracker")
@@ -12,8 +18,8 @@ if sys.platform == "win32":
     hidden += collect_submodules("win32ctypes")
 
 a = Analysis(
-    ["../launcher.py"],
-    pathex=["../src"],
+    [os.path.join(ROOT_DIR, "launcher.py")],
+    pathex=[SRC_DIR],
     binaries=[],
     datas=[],
     hiddenimports=hidden,
