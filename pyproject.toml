@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tx-tracker"
+version = "1.0.0"
+description = "거래추적기 — 내 PC에서만 동작하는 로컬 금융거래 통합 검색기"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "Flask>=3.0",
+    "openpyxl>=3.1",
+    "xlrd>=2.0",
+    "msoffcrypto-tool>=5.4",
+    "keyring>=25.0",
+]
+
+[project.scripts]
+tx-tracker = "tx_tracker.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

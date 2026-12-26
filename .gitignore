@@ -1,0 +1,20 @@
+# Python / build artifacts
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Never commit personal financial data or databases
+data/
+*.db
+*.db-wal
+*.db-shm
+*.xls
+*.xlsx
