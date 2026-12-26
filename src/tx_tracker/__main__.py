@@ -25,7 +25,18 @@ def _find_free_port(host: str, preferred: int) -> int:
         return int(s.getsockname()[1])
 
 
+def _configure_console_utf8() -> None:
+    """Prevent UnicodeEncodeError on Windows CP1252/CP949 consoles when printing Korean."""
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
 def main(argv: list[str] | None = None) -> None:
+    _configure_console_utf8()
     args = argv if argv is not None else sys.argv[1:]
     no_browser = ("--no-browser" in args) or (os.environ.get("TX_TRACKER_NO_BROWSER") == "1")
 
