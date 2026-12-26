@@ -19,8 +19,6 @@ from . import (
     kakaobank_xlsx,
     kb_bank,
     kbank_xlsx,
-    nhbank_xlsx,
-    nhsec_xlsx,
     shinhan_xls,
     tossbank_xlsx,
 )
@@ -40,8 +38,6 @@ SUPPORTED_INSTITUTIONS = [
     "토스뱅크",
     "케이뱅크",
     "하나은행",
-    "농협은행",
-    "NH투자증권(나무)",
     "뱅크샐러드",
 ]
 
@@ -86,8 +82,6 @@ def parse_financial_file(raw_bytes: bytes, filename: str = "", password: str | N
             (tossbank_xlsx, tossbank_xlsx.parse_tossbank_xlsx),
             (kbank_xlsx, kbank_xlsx.parse_kbank_xlsx),
             (hana_xlsx, hana_xlsx.parse_hana_xlsx),
-            (nhbank_xlsx, nhbank_xlsx.parse_nhbank_xlsx),
-            (nhsec_xlsx, nhsec_xlsx.parse_nhsec_xlsx),
         ):
             if mod.can_parse_xlsx(wb):
                 return fn(decrypted_bytes, filename=filename)

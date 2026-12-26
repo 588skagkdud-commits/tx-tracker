@@ -31,7 +31,7 @@ jobs:
         shell: pwsh
         run: |
           pyinstaller --noconfirm --clean packaging/tx_tracker.spec
-          Copy-Item "dist/거래추적기.exe" "dist/거래추적기-Windows.exe"
+          Copy-Item "dist/거래추적기.exe" "dist/tx-tracker-windows.exe"
 
       - name: Smoke-test executable startup
         shell: pwsh
@@ -41,7 +41,7 @@ jobs:
           $env:TX_TRACKER_DATA_DIR = "$env:TEMP\tx_tracker_ci_smoke"
           $outLog = "$env:TEMP\tx_tracker_stdout.log"
           $errLog = "$env:TEMP\tx_tracker_stderr.log"
-          $proc = Start-Process -FilePath "dist/거래추적기-Windows.exe" -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru
+          $proc = Start-Process -FilePath "dist/tx-tracker-windows.exe" -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru
           $ready = $false
           for ($i = 0; $i -lt 25; $i++) {
             Start-Sleep -Seconds 1
@@ -55,9 +55,7 @@ jobs:
             } catch {}
           }
           if (-not $ready) {
-            Write-Host "=== STDOUT ==="
             if (Test-Path $outLog) { Get-Content $outLog }
-            Write-Host "=== STDERR ==="
             if (Test-Path $errLog) { Get-Content $errLog }
             if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
             throw "Windows executable failed to respond on http://127.0.0.1:18765/"
@@ -66,63 +64,39 @@ jobs:
           Start-Sleep -Seconds 2
           if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
 
+      - name: Package Windows ZIP bundle (UTF-8)
+        shell: pwsh
+        run: |
+          python -c "
+          import zipfile
+          from pathlib import Path
+          readme = (
+              '==================================================\r\n'
+              '  거래추적기 (Windows용) — 간단한 사용 방법\r\n'
+              '==================================================\r\n\r\n'
+              '1. 이 ZIP 파일의 압축을 먼저 풀어주세요.\r\n\r\n'
+              '2. 폴더 안의 거래추적기.exe 를 더블클릭해 실행하세요.\r\n'
+              '   - 처음 한 번 Windows 보안 경고가 뜨면 [추가 정보] -> [실행]을 눌러주세요.\r\n'
+              '   - 잠시 후 자동으로 인터넷 창에 거래추적기 화면이 열립니다.\r\n\r\n'
+              '3. 화면 우측 상단 [+ 파일 추가]에서 은행 거래내역 엑셀을 불러오세요.\r\n'
+              '   - 지원 양식(공식 7종): KB국민, 신한, 카카오, 토스, 케이뱅크, 하나, 뱅크샐러드\r\n'
+              '   - 비밀번호가 걸린 엑셀은 비밀번호 입력칸에 입력하면 됩니다.\r\n\r\n'
+              '4. 사용이 끝나면 웹 화면 우측 상단 [종료] 버튼을 누르고 창을 닫으세요.\r\n\r\n'
+              '※ 모든 데이터는 내 컴퓨터의 내 문서\\거래추적기_데이터 폴더에만 저장됩니다.\r\n'
+          )
+          with zipfile.ZipFile('dist/tx-tracker-windows.zip', 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+              zf.write('dist/tx-tracker-windows.exe', arcname='거래추적기/거래추적기.exe')
+              zf.writestr('거래추적기/사용방법.txt', readme.encode('utf-8-sig'))
+          "
+
       - uses: actions/upload-artifact@v4
         with:
           name: tx-tracker-windows
-          path: dist/거래추적기-Windows.exe
-
-  build-macos:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install dependencies and run tests
-        run: |
-          python3 -m pip install --upgrade pip
-          pip install -r requirements.txt pyinstaller pytest
-          pip install --no-deps .
-          pytest -v tests
-
-      - name: Build macOS binary
-        run: |
-          pyinstaller --noconfirm --clean packaging/tx_tracker.spec
-
-      - name: Smoke-test macOS executable startup
-        run: |
-          export TX_TRACKER_NO_BROWSER=1
-          export TX_TRACKER_PORT=18765
-          export TX_TRACKER_DATA_DIR="/tmp/tx_tracker_ci_smoke"
-          "dist/거래추적기" &
-          PID=$!
-          READY=0
-          for i in $(seq 1 25); do
-            sleep 1
-            if curl -sf "http://127.0.0.1:18765/" | grep -q "거래추적기"; then
-              READY=1
-              break
-            fi
-          done
-          if [ "$READY" -ne 1 ]; then
-            kill "$PID" 2>/dev/null || true
-            exit 1
-          fi
-          curl -sf -X POST "http://127.0.0.1:18765/api/shutdown" >/dev/null
-          sleep 2
-          kill "$PID" 2>/dev/null || true
-          cd dist && zip -r "거래추적기-macOS.zip" "거래추적기"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: tx-tracker-macos
-          path: dist/거래추적기-macOS.zip
+          path: dist/tx-tracker-windows.zip
 
   publish-release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-windows, build-macos]
+    needs: [build-windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -134,5 +108,4 @@ jobs:
         with:
           generate_release_notes: true
           files: |
-            artifacts/tx-tracker-windows/거래추적기-Windows.exe
-            artifacts/tx-tracker-macos/거래추적기-macOS.zip
+            artifacts/tx-tracker-windows/tx-tracker-windows.zip
