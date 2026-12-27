@@ -162,6 +162,13 @@ def test_web_app_ui_upload_and_shutdown(tmp_path: Path):
     html1 = r1.get_data(as_text=True)
     assert "검색 결과 2건" in html1
 
+    # Files tab shows per-bank latest transaction date status
+    r_files = client.get("/?tab=files")
+    assert r_files.status_code == 200
+    html_files = r_files.get_data(as_text=True)
+    assert "2026.12.26까지 등록" in html_files
+    assert "미등록" in html_files
+
     # Export route
     r_exp = client.get("/export.xlsx?q=%ED%99%8D%EA%B8%B8%EB%8F%99")
     assert r_exp.status_code == 200

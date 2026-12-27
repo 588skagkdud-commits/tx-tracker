@@ -450,6 +450,10 @@ HTML_TEMPLATE = """<!doctype html>
   .bank-row:last-child { border-bottom: none; }
   .bank-row:hover { background: #f8fafc; }
   .bank-row-left { display: flex; align-items: center; gap: 12px; font-size: 15.5px; font-weight: 700; }
+  .bank-name-col { display: flex; flex-direction: column; gap: 2px; }
+  .bank-status { font-size: 12px; font-weight: 600; line-height: 1.25; }
+  .bank-status.ok { color: #0f766e; }
+  .bank-status.none { color: #94a3b8; font-weight: 500; }
   .bank-badge {
     width: 34px;
     height: 34px;
@@ -903,10 +907,18 @@ HTML_TEMPLATE = """<!doctype html>
           <p class="card-desc">은행을 선택하면 엑셀을 받는 방법을 안내합니다.</p>
           <div class="bank-list">
             {% for b in bank_guides %}
+            {% set st = bank_status_map.get(b.name) %}
             <div class="bank-row" onclick="openBankGuide('{{ b.id }}')">
               <div class="bank-row-left">
                 <span class="bank-badge" style="background:{{ b.bg }};color:{{ b.fg }};">{{ b.badge }}</span>
-                <span>{{ b.name }}</span>
+                <div class="bank-name-col">
+                  <span>{{ b.name }}</span>
+                  {% if st and st.date_max %}
+                    <span class="bank-status ok" title="최근 파일 등록: {{ st.last_imported or '-' }}">&#9679; {{ st.date_max }}까지 등록 &middot; {{ "{:,}".format(st.tx_count) }}건</span>
+                  {% elif opts.source_files|length > 0 %}
+                    <span class="bank-status none">미등록</span>
+                  {% endif %}
+                </div>
               </div>
               <span class="bank-action">받는 방법 &rsaquo;</span>
             </div>
@@ -1813,6 +1825,29 @@ def create_app(
         bank_accounts = [a for a in opts["accounts"] if a["source_tier"] == "bank_original"]
         bank_inst_count = len({a["institution"] for a in bank_accounts})
 
+        # Per-institution latest transaction date & counts for the Files tab bank list
+        bank_status_map: dict[str, dict] = {}
+        for a in opts["accounts"]:
+            inst = a["institution"]
+            entry = bank_status_map.setdefault(
+                inst, {"date_max": "", "tx_count": 0, "last_imported": ""}
+            )
+            entry["tx_count"] += int(a["tx_count"] or 0)
+            dmax = a.get("date_max") or ""
+            if dmax and dmax > entry["date_max"]:
+                entry["date_max"] = dmax
+        for sf in opts["source_files"]:
+            inst = sf["institution"]
+            if inst in bank_status_map:
+                imp = (sf.get("imported_at") or "")[:10]
+                if imp and imp > bank_status_map[inst]["last_imported"]:
+                    bank_status_map[inst]["last_imported"] = imp
+        for entry in bank_status_map.values():
+            if entry["date_max"]:
+                entry["date_max"] = entry["date_max"].replace("-", ".")
+            if entry["last_imported"]:
+                entry["last_imported"] = entry["last_imported"].replace("-", ".")
+
         return render_template_string(
             HTML_TEMPLATE,
             params=params,
@@ -1822,6 +1857,7 @@ def create_app(
             bank_guides=BANK_GUIDES,
             bank_guides_json=json.dumps(BANK_GUIDES, ensure_ascii=False),
             bank_badge_map=BANK_BADGE_MAP,
+            bank_status_map=bank_status_map,
             bank_inst_count=bank_inst_count,
             bank_acc_count=len(bank_accounts),
             keychain_available=is_keychain_available(),
