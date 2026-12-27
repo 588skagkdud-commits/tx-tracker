@@ -1070,15 +1070,11 @@ HTML_TEMPLATE = """<!doctype html>
           엑셀 파일 비밀번호
         </div>
         <div class="pw-input-wrap">
-          <input type="password" id="passwordInput" autocomplete="off" placeholder="{% if has_saved_password %}저장된 비밀번호 자동 사용 (변경 시 입력){% else %}비밀번호 입력 (보통 생년월일 6자리){% endif %}" />
+          <input type="password" id="passwordInput" autocomplete="off" placeholder="비밀번호 입력 (저장해 두었다면 비워두셔도 됩니다)" />
           <button type="button" class="pw-eye" onclick="togglePasswordVisibility()" title="비밀번호 보기/숨기기">&#128065;</button>
         </div>
         <p class="sub-meta" style="margin:6px 0 10px;">
-          {% if has_saved_password %}
-            저장된 비밀번호가 있어 비워 두어도 자동으로 풀립니다. 다른 비밀번호가 필요한 파일만 새로 입력해 주세요.
-          {% else %}
-            엑셀 파일을 열 때 사용하는 비밀번호입니다. 복호화는 메모리에서만 처리됩니다.
-          {% endif %}
+          엑셀 파일을 열 때 사용하는 비밀번호입니다. (보통 생년월일 6자리 &middot; 복호화는 메모리에서만 처리됩니다.)
         </p>
         {% if keychain_available %}
         <label style="display:inline-flex; align-items:center; gap:7px; font-size:13.5px; cursor:pointer;">
@@ -1830,7 +1826,6 @@ def create_app(
             bank_acc_count=len(bank_accounts),
             keychain_available=is_keychain_available(),
             keychain_label=get_keychain_label(),
-            has_saved_password=bool(get_saved_password()),
             supported_institutions=SUPPORTED_INSTITUTIONS,
             github_issues_url=GITHUB_ISSUES_URL,
             data_dir=str(app.config["DB_PATH"].parent),
@@ -1858,7 +1853,8 @@ def create_app(
         files = request.files.getlist("files")
         typed_password = request.form.get("password") or ""
         save_to_keychain = request.form.get("save_keychain") == "1"
-        effective_password = typed_password or get_saved_password()
+        saved_pw_loaded = False
+        cached_saved_pw: str | None = None
 
         results = []
         any_imported = False
@@ -1867,6 +1863,12 @@ def create_app(
             if not storage or not storage.filename:
                 continue
             raw_bytes = storage.read()
+            effective_password = typed_password
+            if not effective_password and is_encrypted_office_bytes(raw_bytes):
+                if not saved_pw_loaded:
+                    cached_saved_pw = get_saved_password()
+                    saved_pw_loaded = True
+                effective_password = cached_saved_pw
             res = ingest_bytes(
                 raw_bytes,
                 original_filename=storage.filename,
