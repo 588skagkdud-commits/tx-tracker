@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="64" viewBox="0 0 240 64" role="img" aria-label="윈도우용 다운로드">
+  <rect width="240" height="64" rx="10" fill="#154877"/>
+  <path d="M30 21v15m-7-7 7 7 7-7m-17 8v5h20v-5" fill="none" stroke="white" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+  <g font-family="Apple SD Gothic Neo, Malgun Gothic, Noto Sans KR, sans-serif" fill="white">
+    <text x="55" y="28" font-size="17" font-weight="700">윈도우용 다운로드</text>
+    <text x="55" y="47" font-size="12.5">Windows · ZIP</text>
+  </g>
+</svg>
