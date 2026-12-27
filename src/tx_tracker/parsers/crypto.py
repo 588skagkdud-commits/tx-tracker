@@ -20,6 +20,17 @@ def is_zip_ooxml(data: bytes) -> bool:
     return len(data) >= 4 and data[:4] == b"PK\x03\x04"
 
 
+def is_encrypted_office_bytes(data: bytes) -> bool:
+    """Return True if raw bytes represent an encrypted OLE2/OOXML Office file (in memory)."""
+    if not is_ole2(data):
+        return False
+    buf = io.BytesIO(data)
+    try:
+        return bool(msoffcrypto.OfficeFile(buf).is_encrypted())
+    except Exception:
+        return False
+
+
 def decrypt_office_bytes(data: bytes, password: str | None = None) -> tuple[bytes, bool]:
     """
     Decrypt an encrypted OLE2/OOXML Office file strictly in memory (io.BytesIO).

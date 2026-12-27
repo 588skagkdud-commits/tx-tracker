@@ -124,23 +124,43 @@ def test_web_app_ui_upload_and_shutdown(tmp_path: Path):
     )
     client = app.test_client()
 
-    # Empty state opens upload drawer and shows 거래추적기 brand
+    # Empty state opens '파일 관리' tab with 2-column onboarding UI
     r0 = client.get("/")
     assert r0.status_code == 200
     html0 = r0.get_data(as_text=True)
     assert "거래추적기" in html0
+    assert "은행별 다운로드 안내" in html0
     assert "KB국민은행" in html0
+    assert "내 컴퓨터에서만 처리" in html0
     assert "종료" in html0
+
+    # Inspect files API detects plain xlsx as non-encrypted
+    kb_bytes = _make_kb_xlsx()
+    r_insp = client.post(
+        "/api/inspect-files",
+        data={"files": (io.BytesIO(kb_bytes), "kb.xlsx")},
+        content_type="multipart/form-data",
+    )
+    assert r_insp.status_code == 200
+    insp_data = r_insp.get_json()
+    assert insp_data["files"][0]["filename"] == "kb.xlsx"
+    assert insp_data["files"][0]["encrypted"] is False
 
     # Upload via web API
     with patch("tx_tracker.web.save_password", return_value=True):
         r_up = client.post(
             "/api/import",
-            data={"files": (io.BytesIO(_make_kb_xlsx()), "kb.xlsx"), "password": ""},
+            data={"files": (io.BytesIO(kb_bytes), "kb.xlsx"), "password": ""},
             content_type="multipart/form-data",
         )
         assert r_up.status_code == 200
         assert r_up.get_json()["any_imported"] is True
+
+    # After upload, default view switches to '거래 검색' tab
+    r1 = client.get("/")
+    assert r1.status_code == 200
+    html1 = r1.get_data(as_text=True)
+    assert "검색 결과 2건" in html1
 
     # Export route
     r_exp = client.get("/export.xlsx?q=%ED%99%8D%EA%B8%B8%EB%8F%99")
