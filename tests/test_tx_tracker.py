@@ -107,7 +107,9 @@ def test_kb_and_kakao_ingest_search_context_and_export(tmp_path: Path):
         wb = openpyxl.load_workbook(io.BytesIO(xlsx_bytes), data_only=True)
         ws = wb.active
         assert "거래추적기" in str(ws.cell(1, 1).value)
-        assert str(ws.cell(6, 16).value).startswith("'=SUM(1,2)")
+        assert ws.cell(5, 16).value == "태그"
+        assert ws.cell(5, 17).value == "사용자메모"
+        assert str(ws.cell(6, 17).value).startswith("'=SUM(1,2)")
     finally:
         conn.close()
 

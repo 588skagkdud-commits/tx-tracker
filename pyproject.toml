@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tx-tracker"
-version = "1.1.1"
+version = "2.0.0"
 description = "거래추적기 — 내 PC에서만 동작하는 로컬 금융거래 통합 검색기"
 readme = "README.md"
 requires-python = ">=3.11"

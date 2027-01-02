@@ -56,7 +56,7 @@ def build_export_xlsx(
         ws,
         1,
         1,
-        f"거래추적기 — 검토용 ({scope_label}, 출력시각: {now_str}) | 법적 효력 없음 · 원본 파일 및 공식 증명서 별도 확인 필요",
+        f"거래추적기 2.0 — 검토용 ({scope_label}, 출력시각: {now_str}) | 법적 효력 없음 · 원본 파일 및 공식 증명서 별도 확인 필요",
     )
     c1.font = title_font
 
@@ -88,6 +88,7 @@ def build_export_xlsx(
         "적요/유형",
         "원문내용",
         "거래점/채널(참고)",
+        "태그",
         "사용자메모",
         "원본파일명",
         "원본시트",
@@ -135,15 +136,17 @@ def build_export_xlsx(
         _write_text_cell(ws, r, 13, item["raw_type"])
         _write_text_cell(ws, r, 14, item["raw_description"])
         _write_text_cell(ws, r, 15, item["branch_or_channel"])
-        _write_text_cell(ws, r, 16, item["user_memo"])
-        _write_text_cell(ws, r, 17, item["original_filename"])
-        _write_text_cell(ws, r, 18, item["source_sheet"])
-        ws.cell(r, 19, int(item["source_row_no"]))
+        tags_text = " ".join(f"#{t}" for t in (item.get("tags") or []))
+        _write_text_cell(ws, r, 16, tags_text)
+        _write_text_cell(ws, r, 17, item["user_memo"])
+        _write_text_cell(ws, r, 18, item["original_filename"])
+        _write_text_cell(ws, r, 19, item["source_sheet"])
+        ws.cell(r, 20, int(item["source_row_no"]))
 
     widths = {
         1: 9, 2: 12, 3: 12, 4: 10, 5: 12, 6: 24, 7: 7, 8: 7,
         9: 14, 10: 14, 11: 14, 12: 15, 13: 16, 14: 30, 15: 14,
-        16: 26, 17: 34, 18: 22, 19: 10,
+        16: 22, 17: 26, 18: 34, 19: 22, 20: 10,
     }
     for col_idx, width in widths.items():
         ws.column_dimensions[openpyxl.utils.get_column_letter(col_idx)].width = width

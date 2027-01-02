@@ -2,11 +2,27 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
 
+from .attachments import (
+    attachments_table_exists,
+    get_attachment_counts_for_tx_ids,
+    list_attachments,
+)
 from .models import decimal_to_minor, format_minor, get_currency_scale
+from .tags import _tags_tables_exist, get_tags_for_tx_ids, list_tags_with_counts, normalize_tag_name
+
+
+@dataclass
+class QueryClause:
+    terms: list[str] = field(default_factory=list)
+    tags: list[str] = field(default_factory=list)
+    exclude_terms: list[str] = field(default_factory=list)
+    exclude_tags: list[str] = field(default_factory=list)
+    amount_minor: int | None = None
+    amount_currency_hint: str | None = None
 
 
 @dataclass
@@ -15,6 +31,10 @@ class ParsedQuery:
     terms: list[str]
     amount_minor: int | None
     amount_currency_hint: str | None
+    tags: list[str] = field(default_factory=list)
+    exclude_terms: list[str] = field(default_factory=list)
+    exclude_tags: list[str] = field(default_factory=list)
+    clauses: list[QueryClause] = field(default_factory=list)
 
 
 _KR_UNIT_RE = re.compile(
@@ -77,22 +97,42 @@ def _try_parse_amount_token(token: str) -> int | None:
     return None
 
 
-def parse_query_string(q: str | None) -> ParsedQuery:
-    raw = (q or "").strip()
-    if not raw:
-        return ParsedQuery(raw="", terms=[], amount_minor=None, amount_currency_hint=None)
-
-    # Merge patterns like "1억 5000만원" -> "1억5000만원" before splitting
-    merged = re.sub(r"(\d+억)\s+(\d+(?:천|만|천만)원?)", r"\1\2", raw)
+def _parse_single_clause(segment: str) -> QueryClause:
+    merged = re.sub(r"(\d+억)\s+(\d+(?:천|만|천만)원?)", r"\1\2", segment.strip())
     tokens = merged.split()
 
     terms: list[str] = []
+    tags: list[str] = []
+    exclude_terms: list[str] = []
+    exclude_tags: list[str] = []
+    seen_tags: set[str] = set()
+    seen_ex_tags: set[str] = set()
     amount_minor: int | None = None
     currency_hint: str | None = None
 
     i = 0
     while i < len(tokens):
         tok = tokens[i]
+        if tok.startswith("-#"):
+            nt = normalize_tag_name(tok[1:])
+            if nt and nt not in seen_ex_tags:
+                seen_ex_tags.add(nt)
+                exclude_tags.append(nt)
+            i += 1
+            continue
+        if tok.startswith("-") and len(tok) >= 2 and not re.fullmatch(r"-\d[\d,.]*", tok):
+            ex = tok[1:].strip()
+            if ex:
+                exclude_terms.append(ex)
+            i += 1
+            continue
+        if tok.startswith("#"):
+            norm_tag = normalize_tag_name(tok)
+            if norm_tag and norm_tag not in seen_tags:
+                seen_tags.add(norm_tag)
+                tags.append(norm_tag)
+            i += 1
+            continue
         upper = tok.upper()
         if upper in ("USD", "CAD", "KRW") and i + 1 < len(tokens):
             amt_candidate = tokens[i + 1].replace(",", "")
@@ -110,7 +150,51 @@ def parse_query_string(q: str | None) -> ParsedQuery:
         terms.append(tok)
         i += 1
 
-    return ParsedQuery(raw=raw, terms=terms, amount_minor=amount_minor, amount_currency_hint=currency_hint)
+    return QueryClause(
+        terms=terms,
+        tags=tags,
+        exclude_terms=exclude_terms,
+        exclude_tags=exclude_tags,
+        amount_minor=amount_minor,
+        amount_currency_hint=currency_hint,
+    )
+
+
+def parse_query_string(q: str | None) -> ParsedQuery:
+    raw = (q or "").strip()
+    if not raw:
+        return ParsedQuery(raw="", terms=[], amount_minor=None, amount_currency_hint=None, tags=[], clauses=[])
+
+    # Split OR clauses on '|' or on commas NOT surrounded by digits (preserves 10,000,000)
+    raw_segments = re.split(r"\s*(?:\||(?<!\d),(?!\d))\s*", raw)
+    clauses: list[QueryClause] = []
+    for seg in raw_segments:
+        if not seg.strip():
+            continue
+        cl = _parse_single_clause(seg)
+        if cl.terms or cl.tags or cl.exclude_terms or cl.exclude_tags or cl.amount_minor is not None:
+            clauses.append(cl)
+
+    if not clauses:
+        return ParsedQuery(raw=raw, terms=[], amount_minor=None, amount_currency_hint=None, tags=[], clauses=[])
+
+    # Top-level summary fields preserve full backward compatibility with single-clause callers
+    first = clauses[0]
+    all_terms = list(dict.fromkeys(t for cl in clauses for t in cl.terms))
+    all_tags = list(dict.fromkeys(t for cl in clauses for t in cl.tags))
+    all_ex_terms = list(dict.fromkeys(t for cl in clauses for t in cl.exclude_terms))
+    all_ex_tags = list(dict.fromkeys(t for cl in clauses for t in cl.exclude_tags))
+
+    return ParsedQuery(
+        raw=raw,
+        terms=first.terms if len(clauses) == 1 else all_terms,
+        amount_minor=first.amount_minor if len(clauses) == 1 else None,
+        amount_currency_hint=first.amount_currency_hint if len(clauses) == 1 else None,
+        tags=first.tags if len(clauses) == 1 else all_tags,
+        exclude_terms=first.exclude_terms if len(clauses) == 1 else all_ex_terms,
+        exclude_tags=first.exclude_tags if len(clauses) == 1 else all_ex_tags,
+        clauses=clauses,
+    )
 
 
 def _parse_user_amount(val: str | None, currency: str | None = None) -> int | None:
@@ -207,13 +291,31 @@ def search_transactions(
     amount_max: str = "",
     direction: str = "",
     institution: str = "",
+    institutions: list[str] | None = None,
     account_id: int | str | None = None,
+    account_ids: list[int] | None = None,
     currency: str = "",
     include_banksalad: bool = False,
+    exclude_internal_transfers: bool = False,
+    tags: list[str] | None = None,
+    tag_filter: str = "",
+    memo_filter: str = "",
+    attachment_filter: str = "",
+    sort: str = "date_desc",
     tx_ids: list[int] | None = None,
     limit: int | None = 500,
 ) -> dict:
     parsed_q = parse_query_string(q)
+
+    extra_tags: list[str] = []
+    seen_extra: set[str] = set()
+    for raw_t in list(tags or []):
+        nt = normalize_tag_name(raw_t)
+        if nt and nt not in seen_extra:
+            seen_extra.add(nt)
+            extra_tags.append(nt)
+
+    eff_tags: list[str] = list(dict.fromkeys(list(parsed_q.tags) + extra_tags))
 
     where: list[str] = []
     params: list = []
@@ -225,6 +327,22 @@ def search_transactions(
     else:
         if not include_banksalad:
             where.append("t.source_tier = 'bank_original'")
+
+        if exclude_internal_transfers:
+            subqueries = []
+            has_it = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='internal_transfers'"
+            ).fetchone()
+            if has_it:
+                subqueries.append("SELECT out_tx_id FROM internal_transfers WHERE status = 'confirmed'")
+                subqueries.append("SELECT in_tx_id FROM internal_transfers WHERE status = 'confirmed'")
+            has_sit = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='single_internal_transfers'"
+            ).fetchone()
+            if has_sit:
+                subqueries.append("SELECT tx_id FROM single_internal_transfers WHERE status = 'confirmed'")
+            if subqueries:
+                where.append(f"t.id NOT IN ({' UNION '.join(subqueries)})")
 
         eff_currency = (currency or parsed_q.amount_currency_hint or "").strip().upper()
         if eff_currency:
@@ -242,19 +360,41 @@ def search_transactions(
             where.append("t.direction = ?")
             params.append(direction)
 
-        if institution.strip():
-            where.append("a.institution = ?")
-            params.append(institution.strip())
+        eff_insts = list(dict.fromkeys([s.strip() for s in ([institution] if institution.strip() else []) + list(institutions or []) if s and s.strip()]))
+        if eff_insts:
+            placeholders = ",".join("?" for _ in eff_insts)
+            where.append(f"a.institution IN ({placeholders})")
+            params.extend(eff_insts)
 
-        if account_id not in (None, ""):
-            where.append("t.account_id = ?")
-            params.append(int(account_id))
+        eff_acc_ids = list(dict.fromkeys(([int(account_id)] if account_id not in (None, "") else []) + [int(x) for x in (account_ids or []) if x not in (None, "")]))
+        if eff_acc_ids:
+            placeholders = ",".join("?" for _ in eff_acc_ids)
+            where.append(f"t.account_id IN ({placeholders})")
+            params.extend(eff_acc_ids)
 
-        # Exact amount (from explicit input or shorthand query like "홍길동 1000만원")
+        if tag_filter == "untagged":
+            if _tags_tables_exist(conn):
+                where.append("NOT EXISTS (SELECT 1 FROM transaction_tags tt WHERE tt.tx_id = t.id)")
+        elif tag_filter == "tagged":
+            if _tags_tables_exist(conn):
+                where.append("EXISTS (SELECT 1 FROM transaction_tags tt WHERE tt.tx_id = t.id)")
+            else:
+                where.append("1 = 0")
+
+        if memo_filter == "with_memo":
+            where.append("TRIM(t.user_memo) != ''")
+
+        if attachment_filter == "with_attachment":
+            if attachments_table_exists(conn):
+                where.append("EXISTS (SELECT 1 FROM attachments atch WHERE atch.tx_id = t.id)")
+            else:
+                where.append("1 = 0")
+        elif attachment_filter == "without_attachment":
+            if attachments_table_exists(conn):
+                where.append("NOT EXISTS (SELECT 1 FROM attachments atch WHERE atch.tx_id = t.id)")
+
+        # Explicit amount range / exact filter
         exact_minor = _parse_user_amount(amount_exact, eff_currency or "KRW")
-        if exact_minor is None and parsed_q.amount_minor is not None:
-            exact_minor = parsed_q.amount_minor
-
         min_minor = _parse_user_amount(amount_min, eff_currency or "KRW")
         max_minor = _parse_user_amount(amount_max, eff_currency or "KRW")
 
@@ -273,23 +413,98 @@ def search_transactions(
                 params.append(max_minor)
                 amount_filtered = True
 
-        # SQLite FTS5 trigram index for 3+ char Korean/English substrings; LIKE fallback for 1-2 char terms
-        for term in parsed_q.terms:
-            if len(term) >= 3:
-                fts_phrase = '"' + term.replace('"', '""') + '"'
-                where.append(
-                    "t.id IN (SELECT rowid FROM transactions_fts WHERE transactions_fts MATCH ?)"
-                )
-                params.append(fts_phrase)
-            else:
-                like_pat = f"%{term.lower()}%"
-                where.append(
-                    "(LOWER(t.search_text) LIKE ? OR LOWER(t.raw_description) LIKE ? "
+        # Helper to build SQL predicates for one AND clause
+        def _build_clause_sql(cl: QueryClause) -> tuple[str, list]:
+            c_parts: list[str] = []
+            c_params: list = []
+            if cl.amount_minor is not None and exact_minor is None:
+                c_parts.append("t.abs_amount_minor = ?")
+                c_params.append(cl.amount_minor)
+                if cl.amount_currency_hint and not eff_currency:
+                    c_parts.append("t.currency = ?")
+                    c_params.append(cl.amount_currency_hint)
+            for term in cl.terms:
+                if len(term) >= 3:
+                    fts_phrase = '"' + term.replace('"', '""') + '"'
+                    c_parts.append("t.id IN (SELECT rowid FROM transactions_fts WHERE transactions_fts MATCH ?)")
+                    c_params.append(fts_phrase)
+                else:
+                    like_pat = f"%{term.lower()}%"
+                    c_parts.append(
+                        "(LOWER(t.search_text) LIKE ? OR LOWER(t.raw_description) LIKE ? "
+                        "OR LOWER(t.raw_type) LIKE ? OR LOWER(t.user_memo) LIKE ? "
+                        "OR LOWER(t.source_memo) LIKE ? OR LOWER(a.account_display) LIKE ? "
+                        "OR LOWER(a.institution) LIKE ?)"
+                    )
+                    c_params.extend([like_pat] * 7)
+            for ex_term in cl.exclude_terms:
+                like_pat = f"%{ex_term.lower()}%"
+                c_parts.append(
+                    "NOT (LOWER(t.search_text) LIKE ? OR LOWER(t.raw_description) LIKE ? "
                     "OR LOWER(t.raw_type) LIKE ? OR LOWER(t.user_memo) LIKE ? "
                     "OR LOWER(t.source_memo) LIKE ? OR LOWER(a.account_display) LIKE ? "
                     "OR LOWER(a.institution) LIKE ?)"
                 )
-                params.extend([like_pat] * 7)
+                c_params.extend([like_pat] * 7)
+            if cl.tags:
+                if not _tags_tables_exist(conn):
+                    c_parts.append("1 = 0")
+                else:
+                    for tag_name in cl.tags:
+                        c_parts.append(
+                            "EXISTS ("
+                            "SELECT 1 FROM transaction_tags tt "
+                            "JOIN tags tg ON tg.id = tt.tag_id "
+                            "WHERE tt.tx_id = t.id AND tg.name = ?"
+                            ")"
+                        )
+                        c_params.append(tag_name)
+            if cl.exclude_tags and _tags_tables_exist(conn):
+                for ex_tag in cl.exclude_tags:
+                    c_parts.append(
+                        "NOT EXISTS ("
+                        "SELECT 1 FROM transaction_tags tt "
+                        "JOIN tags tg ON tg.id = tt.tag_id "
+                        "WHERE tt.tx_id = t.id AND tg.name = ?"
+                        ")"
+                    )
+                    c_params.append(ex_tag)
+            return (" AND ".join(c_parts), c_params)
+
+        if parsed_q.clauses:
+            or_sqls: list[str] = []
+            or_params: list = []
+            for cl in parsed_q.clauses:
+                c_sql, c_par = _build_clause_sql(cl)
+                if c_sql:
+                    or_sqls.append(f"({c_sql})")
+                    or_params.extend(c_par)
+            if or_sqls:
+                where.append(f"({' OR '.join(or_sqls)})")
+                params.extend(or_params)
+
+        # Extra tags argument (if provided separately from q)
+        if extra_tags:
+            if not _tags_tables_exist(conn):
+                where.append("1 = 0")
+            else:
+                for tag_name in extra_tags:
+                    where.append(
+                        "EXISTS ("
+                        "SELECT 1 FROM transaction_tags tt "
+                        "JOIN tags tg ON tg.id = tt.tag_id "
+                        "WHERE tt.tx_id = t.id AND tg.name = ?"
+                        ")"
+                    )
+                    params.append(tag_name)
+
+    order_map = {
+        "date_desc": "t.tx_date DESC, t.tx_time DESC, t.file_row_order DESC, t.id DESC",
+        "date_asc": "t.tx_date ASC, t.tx_time ASC, t.file_row_order ASC, t.id ASC",
+        "amount_desc": "t.abs_amount_minor DESC, t.tx_date DESC, t.id DESC",
+        "amount_asc": "t.abs_amount_minor ASC, t.tx_date ASC, t.id ASC",
+    }
+    order_sql = order_map.get(sort, order_map["date_desc"])
 
     where_sql = f"WHERE {' AND '.join(where)}" if where else ""
     base_sql = f"""
@@ -307,7 +522,7 @@ def search_transactions(
         JOIN accounts a ON a.id = t.account_id
         JOIN source_files sf ON sf.id = t.source_file_id
         {where_sql}
-        ORDER BY t.tx_date DESC, t.tx_time DESC, t.file_row_order DESC, t.id DESC
+        ORDER BY {order_sql}
     """
 
     all_rows = conn.execute(base_sql, params).fetchall()
@@ -325,12 +540,19 @@ def search_transactions(
         )
     )
 
+    display_tx_ids = [int(r["id"]) for r in display_rows]
+    tags_by_tx = get_tags_for_tx_ids(conn, display_tx_ids)
+    att_counts = get_attachment_counts_for_tx_ids(conn, display_tx_ids)
+
     items = []
     for r in display_rows:
         curr = r["currency"]
         scale = r["currency_scale"]
         signed = int(r["signed_amount_minor"])
         bal = r["balance_after_minor"]
+        matched_fields = _detect_matched_fields(r, parsed_q.terms, amount_filtered_flag)
+        if eff_tags:
+            matched_fields.append("태그")
         items.append({
             "id": int(r["id"]),
             "account_id": int(r["account_id"]),
@@ -356,11 +578,13 @@ def search_transactions(
             "branch_or_channel": r["branch_or_channel"],
             "source_memo": r["source_memo"],
             "user_memo": r["user_memo"],
+            "tags": tags_by_tx.get(int(r["id"]), []),
+            "attachment_count": att_counts.get(int(r["id"]), 0),
             "original_filename": r["original_filename"],
             "source_sheet": r["source_sheet"],
             "source_row_no": int(r["source_row_no"]),
             "unverified_format": bool(r["unverified_format"]),
-            "matched_fields": _detect_matched_fields(r, parsed_q.terms, amount_filtered_flag),
+            "matched_fields": matched_fields,
         })
 
     return {
@@ -369,9 +593,11 @@ def search_transactions(
         "truncated": limit is not None and total_count > limit,
         "limit": limit,
         "summary": summary,
+        "parsed_tags": eff_tags,
         "parsed_query": {
             "raw": parsed_q.raw,
             "terms": parsed_q.terms,
+            "tags": eff_tags,
             "amount_minor": parsed_q.amount_minor,
             "amount_currency_hint": parsed_q.amount_currency_hint,
         },
@@ -478,6 +704,9 @@ def get_transaction_detail(conn: sqlite3.Connection, tx_id: int, neighbors: int 
     signed = int(row["signed_amount_minor"])
     bal = row["balance_after_minor"]
 
+    from .people import get_tx_assigned_person
+    from .transfers import get_tx_internal_transfer_info
+
     return {
         "tx": {
             "id": int(row["id"]),
@@ -500,6 +729,7 @@ def get_transaction_detail(conn: sqlite3.Connection, tx_id: int, neighbors: int 
             "branch_or_channel": row["branch_or_channel"],
             "source_memo": row["source_memo"],
             "user_memo": row["user_memo"],
+            "tags": get_tags_for_tx_ids(conn, [int(row["id"])]).get(int(row["id"]), []),
             "original_filename": row["original_filename"],
             "source_sheet": row["source_sheet"],
             "source_row_no": int(row["source_row_no"]),
@@ -510,6 +740,10 @@ def get_transaction_detail(conn: sqlite3.Connection, tx_id: int, neighbors: int 
         # Return prev_rows in chronological order (oldest -> newest)
         "prev_rows": [_row_to_brief(r) for r in reversed(prev_rows)],
         "next_rows": [_row_to_brief(r) for r in next_rows],
+        "internal_transfer": get_tx_internal_transfer_info(conn, int(row["id"])),
+        "assigned_person": get_tx_assigned_person(conn, int(row["id"])),
+        "all_tags": list_tags_with_counts(conn),
+        "attachments": list_attachments(conn, tx_id=int(row["id"])),
     }
 
 
@@ -528,12 +762,16 @@ def list_filter_options(conn: sqlite3.Connection) -> dict:
         r["institution"]
         for r in conn.execute("SELECT DISTINCT institution FROM accounts ORDER BY institution").fetchall()
     ]
+    acc_cols = {r[1] for r in conn.execute("PRAGMA table_info(accounts)").fetchall()}
+    alias_expr = "a.alias" if "alias" in acc_cols else "'' AS alias"
+    own_expr = "a.is_own_account" if "is_own_account" in acc_cols else "CASE WHEN a.source_tier = 'bank_original' THEN 1 ELSE 0 END AS is_own_account"
     accounts = [
         dict(r)
         for r in conn.execute(
-            """
+            f"""
             SELECT
                 a.id, a.institution, a.account_display, a.source_tier,
+                {alias_expr}, {own_expr},
                 COUNT(t.id) AS tx_count,
                 MIN(t.tx_date) AS date_min,
                 MAX(t.tx_date) AS date_max
@@ -570,10 +808,17 @@ def list_filter_options(conn: sqlite3.Connection) -> dict:
         FROM transactions
         """
     ).fetchone()
+    years = [
+        r[0]
+        for r in conn.execute(
+            "SELECT DISTINCT SUBSTR(tx_date, 1, 4) AS y FROM transactions WHERE LENGTH(tx_date) >= 4 ORDER BY y DESC"
+        ).fetchall()
+    ]
     return {
         "institutions": institutions,
         "accounts": accounts,
         "currencies": currencies or ["KRW"],
+        "years": years,
         "source_files": source_files,
         "bank_count": int(totals["bank_count"] or 0),
         "agg_count": int(totals["agg_count"] or 0),

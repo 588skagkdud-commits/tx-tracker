@@ -1,8 +1,8 @@
 # 여러 은행 거래내역을 한 번에 검색하는 법 | 거래추적기로 나눠 보낸 400만 원 찾기
 
-[![윈도우용 다운로드 (ZIP)](images/download-windows.svg)](https://github.com/588skagkdud-commits/tx-tracker/releases/download/v1.0.1/tx-tracker-windows.zip) [![맥용 다운로드 (Apple Silicon M1~M4, ZIP)](images/download-macos.svg)](https://github.com/588skagkdud-commits/tx-tracker/releases/download/v1.0.1/tx-tracker-macos-arm64.zip)
+[![윈도우용 다운로드 (ZIP)](images/download-windows.svg)](https://github.com/588skagkdud-commits/tx-tracker/releases/download/v2.0.0/tx-tracker-windows.zip) [![맥용 다운로드 (Apple Silicon M1~M4, ZIP)](images/download-macos.svg)](https://github.com/588skagkdud-commits/tx-tracker/releases/download/v2.0.0/tx-tracker-macos-arm64.zip)
 
-[거래추적기 v1.0.1 배포 파일 전체 보기](https://github.com/588skagkdud-commits/tx-tracker/releases/tag/v1.0.1)
+[거래추적기 v2.0.0 배포 파일 전체 보기](https://github.com/588skagkdud-commits/tx-tracker/releases/tag/v2.0.0)
 
 “그때 어느 은행에서 보냈더라?”
 
@@ -16,7 +16,7 @@
 
 처음에는 자주 쓰는 은행 한 곳의 파일 한 개로 시작해 보세요. 은행 앱이나 인터넷뱅킹에서 원하는 기간의 **거래내역을 엑셀로 내려받아** PC에 저장하면 돼요. 거래추적기에 은행 아이디나 계좌 비밀번호를 입력하는 과정은 없어요.
 
-v1.0.1에서 읽을 수 있는 양식은 은행 6곳과 뱅크샐러드예요.
+v2.0.0에서 읽을 수 있는 양식은 은행 6곳과 뱅크샐러드예요.
 
 | 어디에서 받은 파일인가요? | 파일 형식 |
 | --- | --- |
@@ -153,4 +153,14 @@ PC를 바꿀 때는 프로그램을 종료한 뒤 **데이터 폴더 전체**를
 
 처음부터 몇 년 치 파일을 전부 모으려면 시작하기도 전에 지쳐요. 일단 한 달 치만 열어 보고, 기억나는 이름 하나를 검색해 보세요. 그중 한 건에 나중에 내가 떠올릴 만한 말을 적어 두는 것까지가 제가 추천하는 첫 사용법이에요.
 
-[윈도우용 다운로드](https://github.com/588skagkdud-commits/tx-tracker/releases/download/v1.0.1/tx-tracker-windows.zip) · [맥용 다운로드](https://github.com/588skagkdud-commits/tx-tracker/releases/download/v1.0.1/tx-tracker-macos-arm64.zip) · [깃허브에서 프로젝트 보기](https://github.com/588skagkdud-commits/tx-tracker)
+## 8. v2.0.0에서 새로 추가된 기능
+
+기존 거래와 메모는 새 버전을 실행할 때 자동으로 유지됩니다.
+
+- **강화된 검색 필터 & 다중 검색**: 원클릭 `전체/입금만/출금만`, 연도 버튼, 정렬, 복수 은행 선택, `#이사 #계약금`(AND), `홍길동, 김민수`(OR), `#이사 -이자`(제외)를 지원합니다.
+- **`#태그` 일괄 분류**: 여러 거래를 체크해 태그를 한꺼번에 붙이거나 뺄 수 있으며, 자주 쓰는 태그 버튼으로 바로 필터링할 수 있습니다.
+- **내부이체 정리**: 내 계좌 간 이체나 세이프박스·플러스박스·저금통 이동을 확인해 검색·합계·분석에서 중복 계산을 제외합니다.
+- **거래 분석 (사건별 · 인물별)**: 같은 `#태그` 거래를 사건 단위로 모아 세부 태그별·인물별 합계와 메모를 관리하고, 인물별 누적 입출금도 확인합니다.
+- **증빙 이미지·PDF 첨부**: 거래나 사건에 계약서·영수증·이체확인증(JPG/PNG/WEBP/GIF/HEIC/PDF, 25MB 이하)을 내 컴퓨터(`거래추적기_데이터/attachments`)에만 첨부해 바로 미리보기할 수 있습니다.
+
+[윈도우용 다운로드](https://github.com/588skagkdud-commits/tx-tracker/releases/download/v2.0.0/tx-tracker-windows.zip) · [맥용 다운로드](https://github.com/588skagkdud-commits/tx-tracker/releases/download/v2.0.0/tx-tracker-macos-arm64.zip) · [깃허브에서 프로젝트 보기](https://github.com/588skagkdud-commits/tx-tracker)

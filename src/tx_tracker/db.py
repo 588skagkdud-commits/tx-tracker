@@ -24,6 +24,7 @@ def resolve_default_data_dir() -> Path:
 DEFAULT_DATA_DIR = resolve_default_data_dir()
 DEFAULT_DB_PATH = DEFAULT_DATA_DIR / "transactions.db"
 DEFAULT_RAW_DIR = DEFAULT_DATA_DIR / "raw"
+DEFAULT_ATTACHMENTS_DIR = DEFAULT_DATA_DIR / "attachments"
 
 SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
@@ -163,9 +164,161 @@ def connect_db(db_path: Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
     return conn
 
 
+MIGRATION_SQL = """
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS internal_transfers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    out_tx_id INTEGER NOT NULL REFERENCES transactions(id),
+    in_tx_id INTEGER NOT NULL REFERENCES transactions(id),
+    currency TEXT NOT NULL DEFAULT 'KRW',
+    amount_diff_minor INTEGER NOT NULL DEFAULT 0,
+    time_diff_seconds INTEGER,
+    status TEXT NOT NULL CHECK (status IN ('confirmed', 'rejected', 'cancelled')),
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(out_tx_id, in_tx_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_it_status ON internal_transfers (status);
+CREATE INDEX IF NOT EXISTS idx_it_out ON internal_transfers (out_tx_id, status);
+CREATE INDEX IF NOT EXISTS idx_it_in ON internal_transfers (in_tx_id, status);
+
+CREATE TABLE IF NOT EXISTS people (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    display_name TEXT NOT NULL UNIQUE,
+    is_favorite INTEGER NOT NULL DEFAULT 0,
+    is_hidden INTEGER NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS person_aliases (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    alias_norm TEXT NOT NULL UNIQUE,
+    alias_raw TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_pa_person ON person_aliases (person_id);
+
+CREATE TABLE IF NOT EXISTS tx_person_overrides (
+    tx_id INTEGER PRIMARY KEY REFERENCES transactions(id),
+    action TEXT NOT NULL CHECK (action IN ('assign', 'exclude')),
+    person_id INTEGER REFERENCES people(id) ON DELETE SET NULL,
+    excluded_key TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_tpo_person ON tx_person_overrides (person_id);
+
+CREATE TABLE IF NOT EXISTS single_internal_transfers (
+    tx_id INTEGER PRIMARY KEY REFERENCES transactions(id),
+    label TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL CHECK (status IN ('confirmed', 'rejected', 'cancelled')),
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_sit_status ON single_internal_transfers (status);
+
+CREATE TABLE IF NOT EXISTS tags (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS transaction_tags (
+    tx_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+    tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (tx_id, tag_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_tt_tag_tx ON transaction_tags (tag_id, tx_id);
+
+CREATE TABLE IF NOT EXISTS attachments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tx_id INTEGER REFERENCES transactions(id) ON DELETE CASCADE,
+    case_tag TEXT NOT NULL DEFAULT '',
+    original_filename TEXT NOT NULL,
+    stored_filename TEXT NOT NULL UNIQUE,
+    mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    sha256 TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_att_tx ON attachments (tx_id);
+CREATE INDEX IF NOT EXISTS idx_att_case ON attachments (case_tag);
+
+CREATE TABLE IF NOT EXISTS case_notes (
+    tag_name TEXT PRIMARY KEY,
+    summary_note TEXT NOT NULL DEFAULT '',
+    extra_items_json TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT NOT NULL
+);
+"""
+
+
+def _migrate_db(conn: sqlite3.Connection) -> None:
+    """Idempotent schema migration; never modifies or deletes existing transaction/memo data."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(accounts)").fetchall()}
+    if "alias" not in cols:
+        conn.execute("ALTER TABLE accounts ADD COLUMN alias TEXT NOT NULL DEFAULT ''")
+    if "is_own_account" not in cols:
+        conn.execute("ALTER TABLE accounts ADD COLUMN is_own_account INTEGER NOT NULL DEFAULT 1")
+        conn.execute("UPDATE accounts SET is_own_account = 0 WHERE source_tier != 'bank_original'")
+    conn.executescript(MIGRATION_SQL)
+    conn.commit()
+
+
+def get_setting(conn: sqlite3.Connection, key: str, default: str = "") -> str:
+    row = conn.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
+    return str(row["value"]) if row else default
+
+
+def set_setting(conn: sqlite3.Connection, key: str, value: str) -> None:
+    from datetime import datetime, timezone
+
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO app_settings (key, value, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+            """,
+            (key, (value or "").strip(), now_iso),
+        )
+
+
+def update_account_meta(
+    conn: sqlite3.Connection,
+    account_id: int,
+    *,
+    alias: str,
+    is_own_account: bool,
+) -> bool:
+    with conn:
+        cur = conn.execute(
+            "UPDATE accounts SET alias = ?, is_own_account = ? WHERE id = ?",
+            ((alias or "").strip(), 1 if is_own_account else 0, int(account_id)),
+        )
+    return cur.rowcount == 1
+
+
 def init_db(db_path: Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
     conn = connect_db(db_path)
     conn.executescript(SCHEMA_SQL)
+    _migrate_db(conn)
     conn.commit()
     if os.name != "nt":
         try:
